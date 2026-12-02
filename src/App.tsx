@@ -1,101 +1,203 @@
-
-import axios from "axios"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  createNote,
+  deleteNoteRequest,
+  getNoteById,
+  getNotes,
+  toggleNoteRequest,
+  type NotesDTO,
+} from "@/api/notesApi"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Item, ItemContent, ItemGroup, ItemTitle } from "@/components/ui/item"
-import { Button } from "./components/ui/button";
-import { Input } from "./components/ui/input";
-
-import { useRef } from "react";
-
-interface NotesDTO {
-  id: string;
-  content: string;
-  completed: boolean;
-}
-
+import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 
 export function App() {
+  const queryClient = useQueryClient()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
 
- const { 
+  const {
     data: notes = [],
     isPending,
     isFetching,
     isError,
-    refetch
+    refetch,
   } = useQuery({
     queryKey: ["notes"],
-    queryFn: async () => {
-      const res = await axios.get<NotesDTO[]>("http://localhost:3000/notes")
-      return res.data
-    }
+    queryFn: getNotes,
   })
 
-   const queryClient = useQueryClient()
-
-  const inputRef = useRef<HTMLInputElement>(null)
-
+  const {
+    data: selectedNote,
+    isPending: isDetailPending,
+    isError: isDetailError,
+  } = useQuery({
+    queryKey: ["note", selectedId],
+    queryFn: () => getNoteById(selectedId as string),
+    enabled: selectedId !== null,
+  })
 
   const addNote = useMutation({
-    mutationFn: async ( content: string ) => {
-      const res = await axios.post<NotesDTO>("http://localhost:3000/notes", {
-        content,
-        completed: false,
-      })
-      return res.data
-    },
-
+    mutationFn: createNote,
     onSuccess: () => {
-      queryClient.invalidateQueries({queryKey: ["notes"]})
+      queryClient.invalidateQueries({ queryKey: ["notes"] })
       if (inputRef.current) inputRef.current.value = ""
-    }
+    },
   })
+
+  const toggleNote = useMutation({
+    mutationFn: toggleNoteRequest,
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["notes"] })
+      queryClient.invalidateQueries({ queryKey: ["note", variables.id] })
+    },
+  })
+
+  const deleteNote = useMutation({
+    mutationFn: deleteNoteRequest,
+    onSuccess: (_data, deletedId) => {
+      queryClient.invalidateQueries({ queryKey: ["notes"] })
+      if (selectedId === deletedId) setSelectedId(null)
+    },
+  })
+
+  const handleAdd = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const content = inputRef.current?.value.trim()
+    if (!content) return
+    addNote.mutate(content)
+  }
 
   return (
     <main className="mx-auto max-w-lg p-6">
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>
-            Нотатки {isFetching && !isPending && "(Оновлення...)"}
+            Нотатки {isFetching && !isPending && "(Оновлення...)"}{" "}
           </CardTitle>
-          <Button  onClick={() => refetch()}>
+          <Button onClick={() => refetch()}>
             Оновити
           </Button>
         </CardHeader>
 
-        <form className="flex gap-2">
-          <Input ref={inputRef} placeholder="Нова замітка..." />
-          <Button 
-            type="button" 
-            disabled={addNote.isPending}
-            onClick={() => {
-              const content = inputRef.current?.value.trim()
-              if (!content) return
-              addNote.mutate(content)
-            }}
-          >
-            {addNote.isPending ? "Додавання..." : "Додати"}
-          </Button>
-        </form>
-
         <CardContent className="flex flex-col gap-3">
-          {isPending && <p className="text-sm text-muted-foreground">Завантаження...</p>}
-          {isError && <p className="text-sm text-destructive">Помилка завантаження</p>}
+          <form className="flex gap-2" onSubmit={handleAdd}>
+            <Input ref={inputRef} placeholder="Нова замітка..." />
+            <Button type="submit" disabled={addNote.isPending}>
+              {addNote.isPending ? "Додавання..." : "Додати"}
+            </Button>
+          </form>
+
+          {isPending && (
+            <p className="text-sm text-muted-foreground">Завантаження...</p>
+          )}
+          {isError && (
+            <p className="text-sm text-destructive">Помилка завантаження</p>
+          )}
           {!isPending && !isError && notes.length === 0 && (
             <p className="text-sm text-muted-foreground">Список порожній</p>
           )}
 
           <ItemGroup className="gap-2">
-            {notes.map((note) => (
+            {notes.map((note: NotesDTO) => (
               <Item key={note.id} variant="outline" size="sm">
+                <ItemMedia>
+                  <Checkbox
+                    checked={note.completed}
+                    aria-label={`Позначити "${note.content}"`}
+                    onCheckedChange={() =>
+                      toggleNote.mutate({
+                        id: note.id,
+                        completed: !note.completed,
+                      })
+                    }
+                  />
+                </ItemMedia>
                 <ItemContent>
-                  <ItemTitle>{note.content}</ItemTitle>
+                  <ItemTitle
+                    className={
+                      note.completed
+                        ? "line-through text-muted-foreground"
+                        : ""
+                    }
+                  >
+                    {note.content}
+                  </ItemTitle>
                 </ItemContent>
+                <ItemActions>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSelectedId(note.id)}
+                  >
+                    Деталі
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={
+                      deleteNote.isPending && deleteNote.variables === note.id
+                    }
+                    onClick={() => deleteNote.mutate(note.id)}
+                  >
+                    Видалити
+                  </Button>
+                </ItemActions>
               </Item>
             ))}
           </ItemGroup>
         </CardContent>
       </Card>
+
+      <Dialog
+        open={selectedId !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedId(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Деталі нотатки</DialogTitle>
+          </DialogHeader>
+
+          {isDetailPending && (
+            <p className="text-sm text-muted-foreground">
+              Завантаження деталей...
+            </p>
+          )}
+          {isDetailError && (
+            <p className="text-sm text-destructive">
+              Не вдалося завантажити нотатку
+            </p>
+          )}
+          {selectedNote && (
+            <div className="flex flex-col gap-2 text-sm">
+              <p><strong>ID:</strong> {selectedNote.id}</p>
+              <p><strong>Текст:</strong> {selectedNote.content}</p>
+              <p>
+                <strong>Статус:</strong>{" "}
+                {selectedNote.completed ? "Виконано" : "Активна"}
+              </p>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </main>
   )
 }
